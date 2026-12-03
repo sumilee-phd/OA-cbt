@@ -394,6 +394,23 @@ def main() -> int:
         same = json_path.exists() and json_path.read_text(encoding="utf-8") == text
         same_js = js_path.exists() and js_path.read_text(encoding="utf-8") == js
         print(f"기존 bank.json과 {'동일' if same else '다름'} · bank.js {'동일' if same_js else '다름'} · version {bank['version']}")
+        if not same and json_path.exists():
+            # 2026-12-03: 어느 문항이 원고와 달라졌는지 보여 준다(11/26 교재 수정 6문항이 CBT에 늦게 반영된 일)
+            try:
+                old = {q["id"]: q for q in json.loads(json_path.read_text(encoding="utf-8"))["questions"]}
+            except (ValueError, KeyError):
+                old = {}
+            new = {q["id"]: q for q in bank["questions"]}
+            fields = ("stem", "choices", "answer", "explanation", "section", "ref", "chapter")
+            diff = [(k, [f for f in fields if old[k].get(f) != new[k].get(f)]) for k in new if k in old]
+            diff = [(k, fs) for k, fs in diff if fs]
+            only_new, only_old = sorted(set(new) - set(old)), sorted(set(old) - set(new))
+            print(f"원고와 다른 문항 {len(diff)}개" + (f" · 새 문항 {len(only_new)}" if only_new else "") + (f" · 없어진 문항 {len(only_old)}" if only_old else ""))
+            for k, fs in diff[:20]:
+                print(f"  {k}: {', '.join(fs)}")
+            if len(diff) > 20:
+                print(f"  … 외 {len(diff) - 20}개")
+            print("→ 이 폴더에서 python build_bank.py 실행 뒤 OA-cbt 저장소를 커밋·푸시하십시오.")
         return 0 if same and same_js else 2
 
     OUT_DIR.mkdir(exist_ok=True)
