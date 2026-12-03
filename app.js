@@ -25,7 +25,13 @@
   /* ------------------------------------------------------------ 저장 */
   function load() {
     let s = {};
-    try { s = JSON.parse(localStorage.getItem(STORE)) || {}; } catch { s = {}; }
+    let raw = null;
+    try { raw = localStorage.getItem(STORE); } catch { raw = null; }
+    try { s = JSON.parse(raw) || {}; } catch {
+      s = {};
+      // 2026-12-03: 기록이 손상돼 읽지 못하면, 다음 저장이 덮어쓰기 전에 원래 문자열을 따로 남긴다(기존 기록 보존)
+      try { if (raw) localStorage.setItem(STORE + ':broken:' + Date.now(), raw); } catch { /* 보존도 실패하면 그대로 진행 */ }
+    }
     const st = { log: s.log || {}, results: s.results || {}, session: s.session || null };
     if (st.session && (!Array.isArray(st.session.ids) || st.session.ids.some((id) => !Q.has(id)))) st.session = null;
     for (const [k, r] of Object.entries(st.results)) if (!r || !Array.isArray(r.ids) || r.ids.some((id) => !Q.has(id))) delete st.results[k];
@@ -33,7 +39,27 @@
     return st;
   }
   let state = load();
-  function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch { /* 저장 공간 없음: 기록 없이 진행 */ } }
+  // 2026-12-03: 저장에 실패하면 학생에게 한 번 알린다(전에는 조용히 넘어가 창을 닫으면 기록이 사라진 줄 몰랐다)
+  let saveWarned = false;
+  function save() {
+    try { localStorage.setItem(STORE, JSON.stringify(state)); } catch { warnSave(); }
+  }
+  function warnSave() {
+    if (saveWarned) return;
+    saveWarned = true;
+    const box = document.createElement('div');
+    box.className = 'save-warn';
+    box.setAttribute('role', 'alert');
+    const msg = document.createElement('p');
+    msg.textContent = '학습 기록을 이 브라우저에 저장하지 못했습니다. 개인 정보 보호(시크릿) 모드이거나 저장 공간이 가득 찬 경우입니다. 지금 풀이는 계속할 수 있지만 창을 닫으면 기록이 남지 않습니다.';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn small';
+    close.textContent = '닫기';
+    close.addEventListener('click', () => box.remove());
+    box.append(msg, close);
+    document.body.appendChild(box);
+  }
 
   /* 맞히면 오답 목록에서 제외, 틀리면 추가 (모든 모드 공통) */
   function record(id, choice) {
