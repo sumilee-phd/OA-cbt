@@ -5,7 +5,7 @@ data/bank.json(정본)과 data/bank.js(file:// 실행용 래퍼)를 만든다.
 원고 파일은 읽기만 한다.
 
 검사 항목(하나라도 어긋나면 파일을 쓰지 않고 종료 코드 1):
-  - 회차 60문항(과목당 20), 장별 20문항, 문항 번호 연속, 보기 4개
+  - 회차 60문항(과목당 20), 장별 20문항 이상(5·6장 24, 2026-12-09), 문항 번호 연속, 보기 4개
   - 문제지 정답표(모의 정답표·빠른 정답 띠)와 해설의 「정답 ①~④」 일치
   - 해설 문항 수와 번호가 문제와 일치
   - 모의 문항의 근거 절(예: 2.1절)이 속한 장의 과목과 문항 과목 일치
@@ -317,13 +317,17 @@ def build() -> dict:
         end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
         sec_lines = lines[start + 1:end]
         qs = parse_questions(sec_lines, where, subject_by_heading=False)
-        check_numbers(qs, 20, where)
+        # 2026-12-09: 5·6장은 출제 주제 보강으로 24문항. 장마다 개수는 달라도 되고 20 이상, 번호·정답표·해설은 1~n 일치
+        n_q = len(qs)
+        if n_q < 20:
+            err(f"{where}: 문항 {n_q}개(20 미만)")
+        check_numbers(qs, n_q, where)
         table = parse_answer_table(sec_lines)
-        if sorted(table) != list(range(1, 21)):
-            err(f"{where}: 빠른 정답 {len(table)}개")
+        if sorted(table) != list(range(1, n_q + 1)):
+            err(f"{where}: 빠른 정답 {len(table)}개(문항 {n_q}개)")
         exps = {e["number"]: e for e in ch_exp.get(ch, [])}
-        if sorted(exps) != list(range(1, 21)):
-            err(f"{where}: 해설 {len(exps)}개")
+        if sorted(exps) != list(range(1, n_q + 1)):
+            err(f"{where}: 해설 {len(exps)}개(문항 {n_q}개)")
         h1 = next((l[2:].strip() for l in lines if l.startswith("# ")), "")
         title = re.sub(r"^\d+장\s+", "", h1) or ch_titles.get(ch, "")
         if ch_titles.get(ch) and ch_titles[ch] != title:
@@ -382,8 +386,8 @@ def main() -> int:
         for e in errors:
             print("  -", e)
         return 1
-    if len(bank["questions"]) != 320:
-        print("문항 수가 320이 아닙니다.")
+    if n_mock != 180 or len(bank["questions"]) != n_mock + n_ch:
+        print(f"문항 수 이상: 모의 {n_mock}(180이어야 함), 전체 {len(bank['questions'])} / 모의+대표 {n_mock + n_ch}")
         return 1
 
     text = json.dumps(bank, ensure_ascii=False, indent=1) + "\n"
