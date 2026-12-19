@@ -12,6 +12,7 @@
   }
 
   const STORE = 'oa-cbt-v1';
+  const STUDY_LINK = '<a class="btn small" href="https://sumilee-phd.github.io/OA/study/">공부 방법</a>';
   const CIRCLED = ['①', '②', '③', '④'];
   const RULE = BANK.passRule;
   const Q = new Map(BANK.questions.map((q) => [q.id, q]));
@@ -19,8 +20,19 @@
   const EXAMS = BANK.exams;
   const CHAPTERS = BANK.chapters;
   const SUBJ = new Map(BANK.subjects.map((s) => [s.id, s.name]));
-  const setTitle = (key) => (EXAMS.find((e) => e.id === key) || {}).title
-    || ((c) => c ? `${c.no}장 대표 문제` : '오답 다시 풀기')(CHAPTERS.find((c) => c.id === key));
+  /* 장별 연습의 일부 구간: 기록 이름은 'c5.1-12'(장 전체는 'c5'). 공부 방법 쪽의 주소로만 들어온다(2026-12-19) */
+  function chapterPart(key) {
+    const m = /^(c\d+)(?:\.(\d+)-(\d+))?$/.exec(key || '');
+    const c = m && CHAPTERS.find((x) => x.id === m[1]);
+    if (!c) return null;
+    const all = c.questionIds.length;
+    const from = m[2] ? Math.max(1, Number(m[2])) : 1;
+    const to = m[3] ? Math.min(all, Number(m[3])) : all;
+    if (from > to) return null;
+    const whole = from === 1 && to === all;
+    return { key: whole ? c.id : `${c.id}.${from}-${to}`, ids: c.questionIds.slice(from - 1, to), title: `${c.no}장 ${c.title}${whole ? '' : ` · ${from}~${to}번`}`, short: `${c.no}장 대표 문제${whole ? '' : ` ${from}~${to}번`}` };
+  }
+  const setTitle = (key) => (EXAMS.find((e) => e.id === key) || {}).title || (chapterPart(key) || {}).short || '오답 다시 풀기';
 
   /* ------------------------------------------------------------ 저장 */
   function load() {
@@ -101,7 +113,7 @@
   const kbd = (k) => `<kbd>${k}</kbd>`;
   function bandTag(mode, key) {
     if (mode === 'mock') return `MOCK ${two(key.slice(1))}`;
-    if (mode === 'chapter') return `CHAPTER ${two(key.slice(1))}`;
+    if (mode === 'chapter') return `CHAPTER ${two(parseInt(key.slice(1), 10))}`;
     return 'REVIEW';
   }
   function refHtml(q) {
@@ -161,7 +173,7 @@
 
   /* ------------------------------------------------------------ 첫 화면 */
   function renderHome() {
-    tools.innerHTML = '';
+    tools.innerHTML = STUDY_LINK;
     const solved = Object.keys(state.log).length;
     const okCount = Object.values(state.log).filter((l) => l.last).length;
     const wrong = wrongIds();
@@ -455,7 +467,7 @@
   /* ------------------------------------------------------------ 결과 */
   function renderResult() {
     const r = state.results[view.key];
-    tools.innerHTML = '<button class="btn small" data-act="home">홈으로</button>';
+    tools.innerHTML = `${STUDY_LINK}<button class="btn small" data-act="home">홈으로</button>`;
     const status = (id) => (!r.answers[id] ? 'none' : r.answers[id] === Q.get(id).answer ? 'ok' : 'ng');
     const counts = { all: r.ids.length, ng: 0, none: 0, ok: 0 };
     r.ids.forEach((id) => { counts[status(id)] += 1; });
@@ -551,7 +563,7 @@
         break;
       case 'start':
         if (d.mode === 'mock') { const e = EXAMS.find((x) => x.id === d.key); start('mock', e.id, e.questionIds.slice(), e.title); }
-        else { const c = CHAPTERS.find((x) => x.id === d.key); start('chapter', c.id, c.questionIds.slice(), `${c.no}장 ${c.title}`); }
+        else { const c = chapterPart(d.key); start('chapter', c.key, c.ids, c.title); }
         break;
       case 'start-wrong': {
         const sub = d.subject ? Number(d.subject) : null;
@@ -631,5 +643,28 @@
   /* 다른 탭에서 기록이 바뀌면 다시 읽기 */
   window.addEventListener('storage', (e) => { if (e.key === STORE) { state = load(); render(); } });
 
+  /* 공부 방법 쪽에서 들어오는 주소: ?chapter=c5&from=1&to=12 · ?mock=m1 · ?wrong=1(&subject=2)
+     같은 구간을 풀던 중이면 이어서 풀고, 다른 풀이가 진행 중이면 start() 가 먼저 묻는다 */
+  async function openFromUrl() {
+    const q = new URLSearchParams(window.location.search);
+    if (!['chapter', 'mock', 'wrong'].some((k) => q.has(k))) return;
+    window.history.replaceState(null, '', window.location.pathname + window.location.hash);
+    const s = state.session;
+    if (q.has('chapter')) {
+      const c = chapterPart(q.has('from') && q.has('to') ? `${q.get('chapter')}.${q.get('from')}-${q.get('to')}` : q.get('chapter'));
+      if (!c) return;
+      if (s && s.key === c.key) act('resume', {}); else start('chapter', c.key, c.ids, c.title);
+    } else if (q.has('mock')) {
+      const e = EXAMS.find((x) => x.id === q.get('mock'));
+      if (!e) return;
+      if (s && s.key === e.id) act('resume', {});
+      else if (s) start('mock', e.id, e.questionIds.slice(), e.title);
+      else if (await ask(e.title, `${e.questionIds.length}문항 · ${e.minutes}분. 시작하면 시간이 흐릅니다.`, '응시 시작')) act('start', { mode: 'mock', key: e.id });
+    } else if (wrongIds().length) {
+      if (s && s.mode === 'wrong') act('resume', {}); else act('start-wrong', { subject: q.get('subject') });
+    } else ask('오답 다시 풀기', '오답 문항이 없습니다.', '확인', null);
+  }
+
   render();
+  openFromUrl();
 })();
